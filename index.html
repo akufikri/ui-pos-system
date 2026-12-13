@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KassaPOS — Sistem Kasir Ritel</title>
+
+  <!-- Fonts: Geist Sans & Geist Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Geist', 'system-ui', 'sans-serif'],
+            mono: ['Geist Mono', 'monospace'],
+          },
+          colors: {
+            canvas: '#F4F4F5',
+            surface: '#FFFFFF',
+            border: '#E4E4E7',
+            ink: '#09090B',
+            muted: '#71717A',
+            accent: '#0F172A',
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Custom CSS -->
+  <style>
+    :root {
+      --bg-canvas: #F4F4F5;
+      --bg-surface: #FFFFFF;
+      --border-subtle: #E4E4E7;
+      --text-primary: #09090B;
+      --text-secondary: #71717A;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Geist', system-ui, -apple-system, sans-serif;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Angka sejajar sempurna saat nominal berubah */
+    .num-tabular {
+      font-family: 'Geist Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Scrollbar tipis & rapi */
+    .thin-scroll::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    .thin-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .thin-scroll::-webkit-scrollbar-thumb {
+      background: #D4D4D8;
+      border-radius: 9999px;
+    }
+    .thin-scroll::-webkit-scrollbar-thumb:hover {
+      background: #A1A1AA;
+    }
+
+    /* Hilangkan panah default input number */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+    }
+
+    /* Micro-interaction flat card */
+    .product-card {
+      transition: border-color 140ms ease, background-color 140ms ease, transform 90ms ease;
+    }
+    .product-card:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    /* Mode cetak hanya menampilkan area struk */
+    @media print {
+      body * {
+        visibility: hidden;
+      }
+      #receipt-printable, #receipt-printable * {
+        visibility: visible;
+      }
+      #receipt-printable {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: 80mm;
+        padding: 12px;
+        border: none;
+      }
+    }
+  </style>
+</head>
+<body class="h-screen overflow-hidden flex flex-col">
+
+  <!-- TOP HEADER BAR -->
+  <header class="h-14 bg-surface border-b border-border px-4 lg:px-6 flex items-center justify-between shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-md bg-accent text-white flex items-center justify-center font-mono font-bold text-sm tracking-tight">
+        KP
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="font-semibold text-sm tracking-tight text-ink">KassaPOS Ritel</span>
+        <span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 border border-border">
+          TOKO CABANG 01
+        </span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-4 text-xs text-muted">
+      <div class="hidden sm:flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+        <span>Kasir: <strong class="font-medium text-ink">Raka Pratama</strong></span>
+      </div>
+      <span class="hidden md:inline text-zinc-300">|</span>
+      <span id="live-clock" class="num-tabular text-zinc-600 font-medium">12:30 WIB</span>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE: 2-COLUMN SPLIT -->
+  <main class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+
+    <!-- PANEL KIRI: PENCARIAN, KATEGORI & KATALOG PRODUK -->
+    <section class="flex-1 flex flex-col min-w-0 overflow-hidden border-b lg:border-b-0 lg:border-r border-border">
+      
+      <!-- Toolbar Pencarian & Filter Kategori -->
+      <div class="bg-surface border-b border-border p-4 space-y-3 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="relative flex-1">
+            <svg class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M20 20l-3.5-3.5"></path>
+            </svg>
+            <input
+              id="search-input"
+              type="text"
+              placeholder="Cari nama barang atau scan kode SKU / barcode..."
+              class="w-full h-10 pl-10 pr-16 text-sm bg-canvas border border-border rounded-lg text-ink placeholder:text-muted focus:outline-none focus:bg-surface focus:border-accent transition-colors"
+            />
+            <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[11px] font-mono text-muted bg-surface border border-border rounded absolute right-2.5 top-1/2 -translate-y-1/2">
+              /
+            </kbd>
+          </div>
+          <button
+            id="clear-search-btn"
+            type="button"
+            class="hidden h-10 px-3 text-xs font-medium text-muted hover:text-ink border border-border rounded-lg bg-surface"
+          >
+            Reset
+          </button>
+        </div>
+
+        <!-- Category Tabs -->
+        <div id="category-tabs" class="flex items-center gap-1.5 overflow-x-auto thin-scroll pb-0.5">
+          <!-- Di-render otomatis via JS -->
+        </div>
+      </div>
+
+      <!-- Grid Produk -->
+      <div class="flex-1 overflow-y-auto thin-scroll p-4">
+        <div class="flex items-center justify-between mb-3">
+          <p class="text-xs text-muted">
+            Menampilkan <span id="product-count" class="font-semibold text-ink">0</span> produk
+          </p>
+          <p class="text-[11px] text-muted hidden sm:block">
+            Klik kartu produk untuk menambahkan ke keranjang
+          </p>
+        </div>
+
+        <div id="product-grid" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+          <!-- Kartu produk di-render via JS -->
+        </div>
+
+        <!-- Empty State Pencarian -->
+        <div id="empty-products" class="hidden py-16 text-center">
+          <p class="text-sm font-medium text-ink">Produk tidak ditemukan</p>
+          <p class="text-xs text-muted mt-1">Coba kata kunci lain atau periksa kembali kode SKU.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL KANAN: KERANJANG & CHECKOUT TERARAH -->
+    <aside class="w-full lg:w-[410px] xl:w-[440px] bg-surface flex flex-col shrink-0 h-[52vh] lg:h-auto">
+      
+      <!-- Step 1: Header Transaksi -->
+      <div class="px-4 py-3 border-b border-border flex items-center justify-between shrink-0">
+        <div>
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-semibold text-ink">Pesanan Aktif</h2>
+            <span id="cart-badge" class="num-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded bg-zinc-100 text-ink border border-border">
+              0 item
+            </span>
+          </div>
+          <p class="num-tabular text-[11px] text-muted mt-0.5">#TRX-20261213-084</p>
+        </div>
+
+        <button
+          id="reset-cart-btn"
+          type="button"
+          class="text-xs font-medium text-muted hover:text-red-600 px-2.5 py-1.5 rounded-md hover:bg-red-50 transition-colors disabled:opacity-40 disabled:pointer-events-none"
+          disabled
+        >
+          Kosongkan
+        </button>
+      </div>
+
+      <!-- Step 2: Daftar Item Keranjang -->
+      <div id="cart-container" class="flex-1 overflow-y-auto thin-scroll divide-y divide-border">
+        <!-- Empty Cart State -->
+        <div id="empty-cart" class="h-full flex flex-col items-center justify-center p-6 text-center">
+          <div class="w-10 h-10 rounded-lg border border-border bg-canvas flex items-center justify-center text-muted mb-2.5">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24">
+              <path d="M6 7h12l-1 12H7L6 7z"></path>
+              <path d="M9 7V5a3 3 0 0 1 6 0v2"></path>
+            </svg>
+          </div>
+          <p class="text-sm font-medium text-ink">Keranjang masih kosong</p>
+          <p class="text-xs text-muted mt-1 max-w-[230px]">
+            Pilih produk di panel kiri atau pindai barcode untuk memulai transaksi.
+          </p>
+        </div>
+
+        <!-- List Item Keranjang -->
+        <div id="cart-items" class="hidden divide-y divide-border"></div>
+      </div>
+
+      <!-- Step 3: Ringkasan Biaya, Pembayaran & CTA -->
+      <div class="border-t border-border bg-zinc-50/70 p-4 space-y-3.5 shrink-0">
+        
+        <!-- Rincian Nominal -->
+        <div class="space-y-1.5 text-xs">
+          <div class="flex justify-between text-muted">
+            <span>Subtotal</span>
+            <span id="subtotal-text" class="num-tabular text-ink font-medium">Rp 0</span>
+          </div>
+          <div class="flex justify-between text-muted">
+            <span>PPN (11%)</span>
+            <span id="tax-text" class="num-tabular text-ink font-medium">Rp 0</span>
+          </div>
+          <div class="pt-2 border-t border-border flex items-baseline justify-between">
+            <span class="text-sm font-semibold text-ink">Total Tagihan</span>
+            <span id="total-text" class="num-tabular text-xl font-bold text-ink tracking-tight">Rp 0</span>
+          </div>
+        </div>
+
+        <!-- Pilihan Metode Bayar -->
+        <div class="space-y-1.5">
+          <label class="block text-[11px] font-medium uppercase tracking-wider text-muted">
+            Metode Pembayaran
+          </label>
+          <div id="payment-methods" class="grid grid-cols-3 gap-1.5">
+            <button type="button" data-method="TUNAI" class="pay-method-btn h-9 text-xs font-medium rounded-lg border border-accent bg-accent text-white transition-colors">
+              Tunai
+            </button>
+            <button type="button" data-method="QRIS" class="pay-method-btn h-9 text-xs font-medium rounded-lg border border-border bg-surface text-ink hover:border-zinc-400 transition-colors">
+              QRIS
+            </button>
+            <button type="button" data-method="DEBIT" class="pay-method-btn h-9 text-xs font-medium rounded-lg border border-border bg-surface text-ink hover:border-zinc-400 transition-colors">
+              Kartu Debit
+            </button>
+          </div>
+        </div>
+
+        <!-- Area Input Tunai (Muncul saat metode = TUNAI) -->
+        <div id="cash-section" class="space-y-2 pt-0.5">
+          <div class="flex items-center gap-2">
+            <div class="relative flex-1">
+              <span class="text-xs font-mono text-muted absolute left-3 top-1/2 -translate-y-1/2">Rp</span>
+              <input
+                id="cash-input"
+                type="number"
+                min="0"
+                step="500"
+                placeholder="Uang diterima"
+                class="num-tabular w-full h-9 pl-9 pr-3 text-sm font-semibold bg-surface border border-border rounded-lg text-ink focus:outline-none focus:border-accent"
+              />
+            </div>
+            <div class="px-3 h-9 rounded-lg border border-border bg-surface flex items-center justify-between gap-2 min-w-[140px]">
+              <span class="text-[11px] text-muted">Kembali</span>
+              <span id="change-text" class="num-tabular text-xs font-bold text-emerald-600">Rp 0</span>
+            </div>
+          </div>
+
+          <!-- Quick Cash Chips -->
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" id="exact-cash-btn" class="h-7 text-[11px] font-mono font-medium rounded border border-border bg-surface text-ink hover:bg-zinc-100 transition-colors">
+              Uang Pas
+            </button>
+            <button type="button" data-cash="50000" class="quick-cash-btn h-7 text-[11px] font-mono font-medium rounded border border-border bg-surface text-ink hover:bg-zinc-100 transition-colors">
+              50.000
+            </button>
+            <button type="button" data-cash="100000" class="quick-cash-btn h-7 text-[11px] font-mono font-medium rounded border border-border bg-surface text-ink hover:bg-zinc-100 transition-colors">
+              100.000
+            </button>
+          </div>
+        </div>
+
+        <!-- Primary Action Button -->
+        <button
+          id="checkout-btn"
+          type="button"
+          disabled
+          class="w-full h-11 rounded-lg bg-accent text-white text-sm font-semibold tracking-tight hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
+        >
+          <span>Selesaikan Pembayaran</span>
+        </button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- MODAL STRUK TRANSAKSI -->
+  <div id="receipt-modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="bg-surface border border-border rounded-xl w-full max-w-sm overflow-hidden">
+      <div class="px-4 py-3 border-b border-border flex items-center justify-between bg-zinc-50">
+        <span class="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-600"></span>
+          Transaksi Berhasil
+        </span>
+        <button id="close-modal-x" type="button" class="text-xs text-muted hover:text-ink">Tutup</button>
+      </div>
+
+      <!-- Konten Struk -->
+      <div id="receipt-printable" class="p-5 space-y-4 text-xs">
+        <div class="text-center border-b border-dashed border-zinc-300 pb-3">
+          <p class="font-bold text-sm text-ink">KASSAPOS RITEL</p>
+          <p class="text-muted text-[11px] mt-0.5">Jl. Sudirman No. 42 • Cabang 01</p>
+          <p id="receipt-meta" class="num-tabular text-[11px] text-muted mt-1">#TRX-20261213-084</p>
+        </div>
+
+        <div id="receipt-items" class="space-y-1.5 border-b border-dashed border-zinc-300 pb-3">
+          <!-- Item struk di-render via JS -->
+        </div>
+
+        <div id="receipt-summary" class="space-y-1">
+          <!-- Ringkasan struk di-render via JS -->
+        </div>
+
+        <p class="text-center text-[11px] text-muted pt-2">
+          Terima kasih atas kunjungan Anda
+        </p>
+      </div>
+
+      <div class="p-4 border-t border-border bg-zinc-50 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onclick="window.print()"
+          class="h-9 rounded-lg border border-border bg-surface text-xs font-medium text-ink hover:bg-zinc-100 transition-colors"
+        >
+          Cetak Struk
+        </button>
+        <button
+          id="new-order-btn"
+          type="button"
+          class="h-9 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-zinc-800 transition-colors"
+        >
+          Transaksi Baru
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 1. DATA KATALOG RITEL DENGAN GAMBAR PRODUK
+    const PRODUCTS = [
+      {
+        id: 1,
+        sku: 'MNM-001',
+        name: 'Kopi Susu Aren 250ml',
+        category: 'Minuman',
+        price: 18000,
+        stock: 24,
+        image: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 2,
+        sku: 'MNM-002',
+        name: 'Air Mineral Botol 600ml',
+        category: 'Minuman',
+        price: 5000,
+        stock: 48,
+        image: 'https://images.unsplash.com/photo-1523362628745-0c100150b504?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 3,
+        sku: 'MNM-003',
+        name: 'Teh Melati Dingin 350ml',
+        category: 'Minuman',
+        price: 8500,
+        stock: 19,
+        image: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 4,
+        sku: 'MNM-004',
+        name: 'Susu UHT Full Cream 1L',
+        category: 'Minuman',
+        price: 21500,
+        stock: 11,
+        image: 'https://images.unsplash.com/photo-1563636619-e9143da7973b?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 5,
+        sku: 'SNK-001',
+        name: 'Keripik Kentang Original 68g',
+        category: 'Makanan Ringan',
+        price: 12000,
+        stock: 15,
+        image: 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 6,
+        sku: 'SNK-002',
+        name: 'Roti Tawar Gandum Kupas',
+        category: 'Makanan Ringan',
+        price: 19000,
+        stock: 4,
+        image: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 7,
+        sku: 'SNK-003',
+        name: 'Biskuit Cokelat Hitam 120g',
+        category: 'Makanan Ringan',
+        price: 14500,
+        stock: 22,
+        image: 'https://images.unsplash.com/photo-1558961363-fa8fdf82db35?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 8,
+        sku: 'SNK-004',
+        name: 'Kacang Panggang Madu 80g',
+        category: 'Makanan Ringan',
+        price: 16000,
+        stock: 9,
+        image: 'https://images.unsplash.com/photo-1536591375667-f4f63274e55c?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 9,
+        sku: 'SBK-001',
+        name: 'Beras Pandan Wangi 5kg',
+        category: 'Kebutuhan Pokok',
+        price: 76000,
+        stock: 7,
+        image: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 10,
+        sku: 'SBK-002',
+        name: 'Minyak Goreng Pouch 2L',
+        category: 'Kebutuhan Pokok',
+        price: 36500,
+        stock: 14,
+        image: 'https://images.unsplash.com/photo-1474979266404-7eaacbcd87c5?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 11,
+        sku: 'SBK-003',
+        name: 'Gula Pasir Kristal 1kg',
+        category: 'Kebutuhan Pokok',
+        price: 17500,
+        stock: 20,
+        image: 'https://images.unsplash.com/photo-1581441363689-1f3c3c414635?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 12,
+        sku: 'SBK-004',
+        name: 'Telur Ayam Negeri (10 Butir)',
+        category: 'Kebutuhan Pokok',
+        price: 28000,
+        stock: 3,
+        image: 'https://images.unsplash.com/photo-1582722872445-44dc5f7e3c8f?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 13,
+        sku: 'PRW-001',
+        name: 'Sabun Cair Antibakteri 450ml',
+        category: 'Perawatan Diri',
+        price: 26000,
+        stock: 16,
+        image: 'https://images.unsplash.com/photo-1584305574647-0cc949a235f8?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 14,
+        sku: 'PRW-002',
+        name: 'Pasta Gigi Herbal 190g',
+        category: 'Perawatan Diri',
+        price: 15500,
+        stock: 29,
+        image: 'https://images.unsplash.com/photo-1559591937-e6821882556b?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 15,
+        sku: 'PRW-003',
+        name: 'Tisu Wajah 250 Sheets',
+        category: 'Perawatan Diri',
+        price: 13000,
+        stock: 0,
+        image: 'https://images.unsplash.com/photo-1583947215259-38e31be8751f?auto=format&fit=crop&w=400&q=80'
+      },
+      {
+        id: 16,
+        sku: 'ATK-001',
+        name: 'Buku Catatan Grid A5',
+        category: 'Alat Tulis',
+        price: 22000,
+        stock: 18,
+        image: 'https://images.unsplash.com/photo-1544816155-12df9643f363?auto=format&fit=crop&w=400&q=80'
+      },
+    ];
+
+    const CATEGORIES = ['Semua', 'Minuman', 'Makanan Ringan', 'Kebutuhan Pokok', 'Perawatan Diri', 'Alat Tulis'];
+
+    // Fallback SVG otomatis jika URL gambar gagal dimuat / offline
+    function handleImgError(imgEl, sku) {
+      imgEl.onerror = null;
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+          <rect width="400" height="300" fill="#F4F4F5"/>
+          <rect x="164" y="102" width="72" height="72" rx="12" fill="#E4E4E7"/>
+          <path d="M186 138h28M200 124v28" stroke="#71717A" stroke-width="2.5" stroke-linecap="round"/>
+          <text x="200" y="202" font-family="monospace" font-size="15" font-weight="600" fill="#71717A" text-anchor="middle">${sku}</text>
+        </svg>
+      `.trim();
+      imgEl.src = 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+    }
+
+    // 2. STATE APLIKASI
+    let state = {
+      selectedCategory: 'Semua',
+      searchQuery: '',
+      cart: [],
+      paymentMethod: 'TUNAI',
+      cashReceived: 0,
+      trxCounter: 84,
+    };
+
+    const formatRp = (num) => 'Rp ' + Math.round(num).toLocaleString('id-ID');
+
+    // 3. DOM REFERENCES
+    const categoryTabsEl = document.getElementById('category-tabs');
+    const productGridEl = document.getElementById('product-grid');
+    const productCountEl = document.getElementById('product-count');
+    const emptyProductsEl = document.getElementById('empty-products');
+    const searchInputEl = document.getElementById('search-input');
+    const clearSearchBtn = document.getElementById('clear-search-btn');
+
+    const cartBadgeEl = document.getElementById('cart-badge');
+    const resetCartBtn = document.getElementById('reset-cart-btn');
+    const emptyCartEl = document.getElementById('empty-cart');
+    const cartItemsEl = document.getElementById('cart-items');
+
+    const subtotalTextEl = document.getElementById('subtotal-text');
+    const taxTextEl = document.getElementById('tax-text');
+    const totalTextEl = document.getElementById('total-text');
+
+    const cashSectionEl = document.getElementById('cash-section');
+    const cashInputEl = document.getElementById('cash-input');
+    const changeTextEl = document.getElementById('change-text');
+    const checkoutBtn = document.getElementById('checkout-btn');
+
+    // 4. RENDER KATEGORI
+    function renderCategories() {
+      categoryTabsEl.innerHTML = CATEGORIES.map((cat) => {
+        const isActive = state.selectedCategory === cat;
+        return `
+          <button
+            type="button"
+            onclick="selectCategory('${cat}')"
+            class="px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap border transition-colors ${
+              isActive
+                ? 'bg-accent text-white border-accent'
+                : 'bg-surface text-zinc-600 border-border hover:border-zinc-400 hover:text-ink'
+            }"
+          >
+            ${cat}
+          </button>
+        `;
+      }).join('');
+    }
+
+    // 5. RENDER KATALOG PRODUK DENGAN GAMBAR
+    function renderProducts() {
+      const q = state.searchQuery.trim().toLowerCase();
+      const filtered = PRODUCTS.filter((p) => {
+        const matchCat = state.selectedCategory === 'Semua' || p.category === state.selectedCategory;
+        const matchQuery = !q || p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+        return matchCat && matchQuery;
+      });
+
+      productCountEl.textContent = filtered.length;
+
+      if (filtered.length === 0) {
+        productGridEl.classList.add('hidden');
+        emptyProductsEl.classList.remove('hidden');
+        return;
+      }
+
+      productGridEl.classList.remove('hidden');
+      emptyProductsEl.classList.add('hidden');
+
+      productGridEl.innerHTML = filtered.map((product) => {
+        const inCart = state.cart.find((item) => item.product.id === product.id);
+        const qtyInCart = inCart ? inCart.qty : 0;
+        const isOutOfStock = product.stock === 0;
+        const isLowStock = product.stock > 0 && product.stock <= 5;
+
+        return `
+          <button
+            type="button"
+            onclick="addToCart(${product.id})"
+            ${isOutOfStock ? 'disabled' : ''}
+            class="product-card group text-left rounded-xl bg-surface border overflow-hidden flex flex-col justify-between ${
+              isOutOfStock
+                ? 'border-border opacity-55 cursor-not-allowed'
+                : qtyInCart > 0
+                ? 'border-accent ring-1 ring-accent bg-zinc-50/40'
+                : 'border-border hover:border-zinc-400'
+            }"
+          >
+            <!-- Frame Gambar Produk -->
+            <div class="w-full aspect-[4/3] bg-zinc-100 border-b border-border relative overflow-hidden">
+              <img
+                src="${product.image}"
+                alt="${product.name}"
+                loading="lazy"
+                onerror="handleImgError(this, '${product.sku}')"
+                class="w-full h-full object-cover object-center transition-transform duration-200 ${
+                  isOutOfStock ? 'grayscale' : 'group-hover:scale-[1.03]'
+                }"
+              />
+
+              <!-- Badge Qty di Keranjang (Kiri Atas) -->
+              ${
+                qtyInCart > 0
+                  ? `<span class="num-tabular absolute top-2 left-2 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-accent text-white">
+                      ${qtyInCart}x
+                    </span>`
+                  : ''
+              }
+
+              <!-- Badge Status Stok (Kanan Atas) -->
+              <div class="absolute top-2 right-2">
+                ${
+                  isOutOfStock
+                    ? '<span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-red-50/95 text-red-600 border border-red-200">Habis</span>'
+                    : isLowStock
+                    ? `<span class="num-tabular text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50/95 text-amber-700 border border-amber-200">Sisa ${product.stock}</span>`
+                    : `<span class="num-tabular text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/95 text-zinc-600 border border-border">Stok ${product.stock}</span>`
+                }
+              </div>
+            </div>
+
+            <!-- Detail Info Produk -->
+            <div class="p-3 flex-1 flex flex-col justify-between w-full">
+              <div>
+                <span class="font-mono text-[10px] text-muted block mb-0.5">${product.sku}</span>
+                <h3 class="text-xs sm:text-sm font-medium text-ink leading-snug line-clamp-2">
+                  ${product.name}
+                </h3>
+              </div>
+
+              <div class="pt-2.5 mt-2.5 border-t border-zinc-100 flex items-center justify-between">
+                <span class="num-tabular text-xs sm:text-sm font-semibold text-ink">
+                  ${formatRp(product.price)}
+                </span>
+                <span class="text-[11px] font-medium ${qtyInCart > 0 ? 'text-accent font-semibold' : 'text-muted group-hover:text-ink'}">
+                  + Tambah
+                </span>
+              </div>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    // 6. RENDER KERANJANG & PERHITUNGAN
+    function renderCart() {
+      const totalItems = state.cart.reduce((sum, item) => sum + item.qty, 0);
+      cartBadgeEl.textContent = `${totalItems} item`;
+      resetCartBtn.disabled = state.cart.length === 0;
+
+      if (state.cart.length === 0) {
+        emptyCartEl.classList.remove('hidden');
+        cartItemsEl.classList.add('hidden');
+        cartItemsEl.innerHTML = '';
+      } else {
+        emptyCartEl.classList.add('hidden');
+        cartItemsEl.classList.remove('hidden');
+
+        cartItemsEl.innerHTML = state.cart.map(({ product, qty }) => `
+          <div class="px-4 py-3 flex items-center justify-between gap-2.5 bg-surface">
+            <!-- Thumbnail Produk di Keranjang -->
+            <div class="w-10 h-10 rounded-md border border-border bg-zinc-100 overflow-hidden shrink-0">
+              <img
+                src="${product.image}"
+                alt="${product.name}"
+                onerror="handleImgError(this, '${product.sku}')"
+                class="w-full h-full object-cover"
+              />
+            </div>
+
+            <div class="min-w-0 flex-1">
+              <p class="text-xs font-medium text-ink truncate">${product.name}</p>
+              <p class="num-tabular text-[11px] text-muted mt-0.5">
+                ${formatRp(product.price)} × ${qty}
+              </p>
+            </div>
+
+            <!-- Stepper Kuantitas -->
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onclick="updateQty(${product.id}, -1)"
+                class="w-7 h-7 rounded-md border border-border bg-canvas hover:bg-zinc-200 text-ink flex items-center justify-center text-sm font-medium transition-colors"
+                aria-label="Kurangi"
+              >
+                −
+              </button>
+              <span class="num-tabular w-5 text-center text-xs font-semibold text-ink">
+                ${qty}
+              </span>
+              <button
+                type="button"
+                onclick="updateQty(${product.id}, 1)"
+                ${qty >= product.stock ? 'disabled' : ''}
+                class="w-7 h-7 rounded-md border border-border bg-canvas hover:bg-zinc-200 disabled:opacity-40 text-ink flex items-center justify-center text-sm font-medium transition-colors"
+                aria-label="Tambah"
+              >
+                +
+              </button>
+            </div>
+
+            <div class="text-right min-w-[74px] shrink-0">
+              <p class="num-tabular text-xs font-semibold text-ink">
+                ${formatRp(product.price * qty)}
+              </p>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      updateTotals();
+    }
+
+    function getTotals() {
+      const subtotal = state.cart.reduce((sum, item) => sum + item.product.price * item.qty, 0);
+      const tax = Math.round(subtotal * 0.11);
+      const total = subtotal + tax;
+      return { subtotal, tax, total };
+    }
+
+    function updateTotals() {
+      const { subtotal, tax, total } = getTotals();
+      subtotalTextEl.textContent = formatRp(subtotal);
+      taxTextEl.textContent = formatRp(tax);
+      totalTextEl.textContent = formatRp(total);
+
+      if (state.paymentMethod === 'TUNAI') {
+        cashSectionEl.classList.remove('hidden');
+        const change = state.cashReceived - total;
+        if (total === 0 || state.cashReceived === 0) {
+          changeTextEl.textContent = 'Rp 0';
+          changeTextEl.className = 'num-tabular text-xs font-bold text-muted';
+        } else if (change < 0) {
+          changeTextEl.textContent = 'Kurang ' + formatRp(Math.abs(change));
+          changeTextEl.className = 'num-tabular text-xs font-bold text-red-600';
+        } else {
+          changeTextEl.textContent = formatRp(change);
+          changeTextEl.className = 'num-tabular text-xs font-bold text-emerald-600';
+        }
+
+        checkoutBtn.disabled = total === 0 || state.cashReceived < total;
+      } else {
+        cashSectionEl.classList.add('hidden');
+        checkoutBtn.disabled = total === 0;
+      }
+    }
+
+    // 7. AKSI USER
+    function selectCategory(category) {
+      state.selectedCategory = category;
+      renderCategories();
+      renderProducts();
+    }
+
+    function addToCart(productId) {
+      const product = PRODUCTS.find((p) => p.id === productId);
+      if (!product || product.stock === 0) return;
+
+      const existing = state.cart.find((item) => item.product.id === productId);
+      if (existing) {
+        if (existing.qty < product.stock) existing.qty += 1;
+      } else {
+        state.cart.push({ product, qty: 1 });
+      }
+
+      renderProducts();
+      renderCart();
+    }
+
+    function updateQty(productId, delta) {
+      const idx = state.cart.findIndex((item) => item.product.id === productId);
+      if (idx === -1) return;
+
+      const item = state.cart[idx];
+      const nextQty = item.qty + delta;
+
+      if (nextQty <= 0) {
+        state.cart.splice(idx, 1);
+      } else if (nextQty <= item.product.stock) {
+        item.qty = nextQty;
+      }
+
+      renderProducts();
+      renderCart();
+    }
+
+    searchInputEl.addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      clearSearchBtn.classList.toggle('hidden', !state.searchQuery);
+      renderProducts();
+    });
+
+    clearSearchBtn.addEventListener('click', () => {
+      state.searchQuery = '';
+      searchInputEl.value = '';
+      clearSearchBtn.classList.add('hidden');
+      renderProducts();
+      searchInputEl.focus();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && document.activeElement !== searchInputEl) {
+        e.preventDefault();
+        searchInputEl.focus();
+      }
+    });
+
+    resetCartBtn.addEventListener('click', () => {
+      state.cart = [];
+      state.cashReceived = 0;
+      cashInputEl.value = '';
+      renderProducts();
+      renderCart();
+    });
+
+    document.querySelectorAll('.pay-method-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.paymentMethod = btn.dataset.method;
+        document.querySelectorAll('.pay-method-btn').forEach((b) => {
+          const active = b.dataset.method === state.paymentMethod;
+          b.className = `pay-method-btn h-9 text-xs font-medium rounded-lg border transition-colors ${
+            active
+              ? 'border-accent bg-accent text-white'
+              : 'border-border bg-surface text-ink hover:border-zinc-400'
+          }`;
+        });
+        updateTotals();
+      });
+    });
+
+    cashInputEl.addEventListener('input', (e) => {
+      state.cashReceived = Number(e.target.value) || 0;
+      updateTotals();
+    });
+
+    document.getElementById('exact-cash-btn').addEventListener('click', () => {
+      const { total } = getTotals();
+      if (total === 0) return;
+      state.cashReceived = total;
+      cashInputEl.value = total;
+      updateTotals();
+    });
+
+    document.querySelectorAll('.quick-cash-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const amount = Number(btn.dataset.cash);
+        state.cashReceived = amount;
+        cashInputEl.value = amount;
+        updateTotals();
+      });
+    });
+
+    const receiptModal = document.getElementById('receipt-modal');
+    checkoutBtn.addEventListener('click', () => {
+      const { subtotal, tax, total } = getTotals();
+      const trxCode = `#TRX-20261213-0${state.trxCounter}`;
+
+      document.getElementById('receipt-meta').textContent = `${trxCode} • Metode: ${state.paymentMethod}`;
+      document.getElementById('receipt-items').innerHTML = state.cart.map(({ product, qty }) => `
+        <div class="flex justify-between gap-2">
+          <span class="text-ink">${product.name} <span class="text-muted">x${qty}</span></span>
+          <span class="num-tabular text-ink font-medium">${formatRp(product.price * qty)}</span>
+        </div>
+      `).join('');
+
+      const paidAmount = state.paymentMethod === 'TUNAI' ? state.cashReceived : total;
+      const changeAmount = state.paymentMethod === 'TUNAI' ? state.cashReceived - total : 0;
+
+      document.getElementById('receipt-summary').innerHTML = `
+        <div class="flex justify-between text-muted">
+          <span>Subtotal</span>
+          <span class="num-tabular">${formatRp(subtotal)}</span>
+        </div>
+        <div class="flex justify-between text-muted">
+          <span>PPN (11%)</span>
+          <span class="num-tabular">${formatRp(tax)}</span>
+        </div>
+        <div class="flex justify-between font-bold text-ink pt-1">
+          <span>Total</span>
+          <span class="num-tabular">${formatRp(total)}</span>
+        </div>
+        <div class="flex justify-between text-muted pt-1">
+          <span>Dibayar (${state.paymentMethod})</span>
+          <span class="num-tabular text-ink">${formatRp(paidAmount)}</span>
+        </div>
+        <div class="flex justify-between font-semibold text-emerald-700">
+          <span>Kembalian</span>
+          <span class="num-tabular">${formatRp(changeAmount)}</span>
+        </div>
+      `;
+
+      state.cart.forEach(({ product, qty }) => {
+        product.stock = Math.max(0, product.stock - qty);
+      });
+
+      receiptModal.classList.remove('hidden');
+    });
+
+    function startNewOrder() {
+      state.trxCounter += 1;
+      state.cart = [];
+      state.cashReceived = 0;
+      cashInputEl.value = '';
+      receiptModal.classList.add('hidden');
+      renderProducts();
+      renderCart();
+    }
+
+    document.getElementById('new-order-btn').addEventListener('click', startNewOrder);
+    document.getElementById('close-modal-x').addEventListener('click', () => {
+      receiptModal.classList.add('hidden');
+    });
+
+    function updateClock() {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      document.getElementById('live-clock').textContent = `${hh}:${mm} WIB`;
+    }
+    setInterval(updateClock, 10000);
+    updateClock();
+
+    // INIT
+    renderCategories();
+    renderProducts();
+    renderCart();
+  </script>
+</body>
+</html>
